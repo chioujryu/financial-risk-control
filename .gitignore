@@ -1,0 +1,7 @@
+# 忽略所有 .env 檔案
+.env
+
+# output
+# ./artifacts
+# ./predictions
+# ./reports

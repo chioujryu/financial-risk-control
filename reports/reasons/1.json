@@ -1,0 +1,143 @@
+{
+  "case_id": "1",
+  "base_value": -1.2328218221664429,
+  "prediction_pd": 0.8051901668461349,
+  "reasons": [
+    {
+      "reason_code": "RC_RECENT_DELIN",
+      "title": "PAY_0 at 2.0000 indicates elevated risk contribution.",
+      "evidence": {
+        "feature": "PAY_0",
+        "value": 2.0,
+        "pay_trend_pay6_to_pay0": [
+          -2.0,
+          -2.0,
+          -1.0,
+          -1.0,
+          2.0,
+          2.0
+        ],
+        "bill_amt_trend_1_to_6": [
+          3913.0,
+          3102.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "pay_amt_trend_1_to_6": [
+          0.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "percentile": NaN,
+      "shap_value": 1.2634950876235962
+    },
+    {
+      "reason_code": "RC_LIMIT_BAL",
+      "title": "LIMIT_BAL at 20000.0000 indicates elevated risk contribution.",
+      "evidence": {
+        "feature": "LIMIT_BAL",
+        "value": 20000.0,
+        "pay_trend_pay6_to_pay0": [
+          -2.0,
+          -2.0,
+          -1.0,
+          -1.0,
+          2.0,
+          2.0
+        ],
+        "bill_amt_trend_1_to_6": [
+          3913.0,
+          3102.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "pay_amt_trend_1_to_6": [
+          0.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "percentile": 0.0854375,
+      "shap_value": 0.26181265711784363
+    },
+    {
+      "reason_code": "RC_DELIN_MAX",
+      "title": "delin_max at 2.0000 indicates elevated risk contribution.",
+      "evidence": {
+        "feature": "delin_max",
+        "value": 2.0,
+        "pay_trend_pay6_to_pay0": [
+          -2.0,
+          -2.0,
+          -1.0,
+          -1.0,
+          2.0,
+          2.0
+        ],
+        "bill_amt_trend_1_to_6": [
+          3913.0,
+          3102.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "pay_amt_trend_1_to_6": [
+          0.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "percentile": 0.959,
+      "shap_value": 0.18705333769321442
+    },
+    {
+      "reason_code": "RC_DELIN_COUNT",
+      "title": "delin_cnt at 2.0000 indicates elevated risk contribution.",
+      "evidence": {
+        "feature": "delin_cnt",
+        "value": 2.0,
+        "pay_trend_pay6_to_pay0": [
+          -2.0,
+          -2.0,
+          -1.0,
+          -1.0,
+          2.0,
+          2.0
+        ],
+        "bill_amt_trend_1_to_6": [
+          3913.0,
+          3102.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0
+        ],
+        "pay_amt_trend_1_to_6": [
+          0.0,
+          689.0,
+          0.0,
+          0.0,
+          0.0,
+          0.0
+        ]
+      },
+      "percentile": 0.8696875,
+      "shap_value": 0.1777702420949936
+    }
+  ]
+}

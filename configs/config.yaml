@@ -1,0 +1,105 @@
+random_state: 42
+split:
+  train: 0.8
+  valid: 0.1
+  test: 0.1
+
+target_column: default.payment.next.month
+id_column: ID
+
+model:
+  type: xgboost
+  params:
+    n_estimators: 500
+    learning_rate: 0.05
+    max_depth: 4
+    subsample: 0.9
+    colsample_bytree: 0.9
+    reg_lambda: 1.0
+    random_state: 42
+    eval_metric: logloss
+    objective: binary:logistic
+    tree_method: hist
+    n_jobs: -1
+  early_stopping_rounds: 30
+  scale_pos_weight: 1.0
+  baseline:
+    enabled: true
+    max_iter: 3000
+
+calibration: sigmoid
+
+decision_mode: threshold
+pd_threshold: 0.35
+lgd: 0.9
+ead_mode: bill_amt1
+el_threshold: 25000
+risk_band_source: pd
+
+threshold_search:
+  enabled: true
+  strategy: f1
+
+risk_bands:
+  buckets:
+    - {name: A, upper: 0.10}
+    - {name: B, upper: 0.25}
+    - {name: C, upper: 0.45}
+    - {name: D, upper: 1.00}
+
+max_reports: 50
+top_k_reasons: 4
+reason_code_map:
+  util_1: RC_UTIL_HIGH
+  pay_ratio_1: RC_PAY_RATIO_LOW
+  delin_cnt: RC_DELIN_COUNT
+  delin_max: RC_DELIN_MAX
+  PAY_0: RC_RECENT_DELIN
+  BILL_AMT1: RC_BILL_HIGH
+  PAY_AMT1: RC_PAYMENT_LOW
+
+output_paths:
+  artifacts: artifacts
+  predictions: predictions
+  reports_flagged: reports/flagged
+  reports_reasons: reports/reasons
+  reports_figures: reports/figures
+  knowledge_base: knowledge-base/risk-control
+  flagged_list: reports/flagged_list.csv
+
+agentic:
+  llm_model: gpt-4.1-nano
+  embedding_model: text-embedding-3-large
+  chroma_path: artifacts/chroma
+  collection_name: credit_card_risk_kb
+  chunking:
+    enabled: true
+    llm_model: gpt-4.1-nano
+    max_chunk_size: 1000
+    overlap_tokens: 150
+    refine_prompt: |-
+      你是一個文件分析專家。請分析以下文字片段，判斷它是否為完整的語意單元。
+      如果是，請直接返回原始文字。
+      如果不是，請補全上下文或調整語序，使其成為完整可理解的單元。
+      要求：
+      1. 不得改動任何技術細節（數值、公式、欄位名稱）
+      2. 僅可補上下文、調整語序、統一術語
+      3. 輸出必須是完整、可獨立理解的段落
+      
+      原始文字：
+      {original_text}
+  reporting:
+    enabled: true
+    llm_model: gpt-4.1-nano
+    temperature: 0.3
+    max_tokens_per_section: 500
+    fallback_to_template: true
+    prompt_template_path: null
+
+datasets:
+  train_path: datasets/credit-card/Credit_Card_train.csv
+  test_path: datasets/credit-card/Credit_Card_test.csv
+
+reporting:
+  max_cases_for_shap_global: 2000
+  figure_dpi: 120

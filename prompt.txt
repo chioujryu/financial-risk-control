@@ -1,0 +1,1187 @@
+## 1) 定義你要預測的事
+
+* **違約事件（Y）**：`default.payment.next.month`（1=下月違約，0=未違約） ([archive.ics.uci.edu][1])
+* **觀測窗**：April–Sep 2005 的歷史資料來預測「下一個月」是否違約（資料集原始定義如此） ([archive.ics.uci.edu][1])
+
+---
+
+## 2) 特徵處理（最重要：PAY_* 的解讀與整理）
+
+### (A) 直接使用原始欄位（建模可行）
+
+* `PAY_0 ~ PAY_6`：6 個月還款狀態
+
+  * 常見編碼：**-2=無消費、-1=如期繳清、0=使用循環信用、1~9=逾期月數** ([inseaddataanalytics.github.io][2])
+* `BILL_AMT1 ~ BILL_AMT6`：6 個月帳單金額（NT$） ([archive.ics.uci.edu][1])
+* `PAY_AMT1 ~ PAY_AMT6`：6 個月實際繳款金額（NT$） ([archive.ics.uci.edu][1])
+* `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`：基本資料 ([archive.ics.uci.edu][1])
+
+### (B) 建議加做幾個「風控常用衍生特徵」（通常會明顯提升效果）
+
+用現有欄位就能算：
+
+1. **近月使用率（Utilization）**
+   [
+   util_1=\frac{\max(BILL_AMT1,0)}{\max(LIMIT_BAL,1)}
+   ]
+2. **近月繳款比（Payment Ratio）**
+   [
+   pay_ratio_1=\frac{PAY_AMT1}{\max(BILL_AMT1,1)}
+   ]
+3. **近 6 月逾期次數**
+   [
+   delin_cnt=\sum_{k\in{0,2,3,4,5,6}} \mathbf{1}(PAY_k \ge 1)
+   ]
+4. **最大逾期月數**
+   [
+   delin_max=\max(PAY_0,PAY_2,\dots,PAY_6)
+   ]
+
+---
+
+## 3) 模型本體：用 Logistic Regression 做「PD（違約機率）」最標準
+
+### (A) 機率計算公式（核心）
+
+訓練好係數後，對任一客戶計算：
+[
+z=\beta_0+\sum_{i=1}^{p}\beta_i x_i
+]
+[
+PD=\Pr(Y=1)=\frac{1}{1+e^{-z}}
+]
+這個 **PD** 就是你要的「下個月違約機率」。
+
+> 為什麼風控常用它：輸出就是機率、好校準、易解釋，也方便做分數卡。
+
+### (B) 想做「分數卡（Scorecard）」：把 PD 轉成分數（可決策用）
+
+分數卡常用「PDO（Points to Double Odds）」轉換（銀行/信評很常見）：
+
+* 先把機率變成 **odds**：
+  [
+  odds=\frac{1-PD}{PD}
+  ]
+* 設定：
+
+  * **PDO**：分數每增加 PDO 點，odds 會「加倍」
+  * **BaseScore / BaseOdds**：基準分數與基準 odds
+* 轉換公式：
+  [
+  Factor=\frac{PDO}{\ln 2}
+  ]
+  [
+  Offset=BaseScore - Factor\cdot \ln(BaseOdds)
+  ]
+  [
+  Score=Offset + Factor\cdot \ln(odds)
+  ]
+  這些是業界常見定義與寫法（SAS 文件/教學資料都有同樣結構）。([SAS 幫助中心][3])
+
+---
+
+## 4) 最後一步：把 PD/Score 變成「是否違約」的判斷（Cutoff）
+
+你有兩種常見做法：
+
+### 做法 1：純分類（Kaggle 常用）
+
+選一個門檻 (t)：
+
+* 若 (PD \ge t) → 預測違約（1）
+* 否則 → 不違約（0）
+
+(t) 可以用驗證集去找「讓 F1 / Recall / Precision / KS 最符合你目標」的值。
+
+### 做法 2：風控決策（更貼近銀行）
+
+用 **Expected Loss（預期損失）**做決策更合理：
+[
+EL = PD \times LGD \times EAD
+]
+
+* PD：你的模型輸出
+* LGD：違約後損失率（可先用常數或歷史估）
+* EAD：曝險（信用卡可先用近月帳單或額度/已用額近似）
+  這是標準風險框架公式。([Corporate Finance Institute][4])
+
+設定規則例如：
+
+* 若 (EL) 大於你可接受風險（或利潤）→ 判定高風險（等同預測違約/拒貸/降額/人工覆核）
+
+---
+
+## 5) 一個「可直接照做」的落地流程（不講廢話版）
+
+1. **資料切分**：Stratified train/valid/test
+2. **特徵**：原始欄位 +（util、pay_ratio、delin_cnt、delin_max…）
+3. **模型**：Logistic Regression（可加 class_weight 或調閾值）
+4. **輸出**：PD（必要時做校準）
+5. **決策**：用閾值 (t) 或用 (EL=PD\times LGD\times EAD)
+6. **上線**：輸出 PD/Score + 風險分層（A/B/C/D）
+
+---
+
+0. 建立一個 Miniforge 虛擬環境來執行此專案，虛擬環境名稱叫做 financial-risk-control
+1. datasets\credit-card\Credit_Card_train.csv 的資料集來訓練 XGBoost 
+2. 資料集的欄位如下：將 datasets\credit-card\Credit_Card_train.csv 的資料集分成 train, valid, test 三個資料集，其中 train 佔 80%，valid 佔 10%，test 佔 10%。
+3. 在決策部分，用閾值 (t) 或用 (EL=PD\times LGD\times EAD) 的方式都要寫出來，要可以讓使用者選擇要用哪一種決策方式
+4. 閾值以及其他可調動參數要可以方便調整
+5. 只要有預測到的違規用戶，都要寫成一個報告來講解為何違規，報告用 Word 格式來寫，並且要畫出圖表來佐證。
+6. 最後可以用 datasets\credit-card\Credit_Card_test.csv 來測試結果
+7. 以上全部用 Agentic AI 的方式來做，模型用 gpt-4.1-nano，embedding_model 用 text-embedding-3-large
+8. 參考 https://github.com/chioujryu/llm_engineering_unofficial/blob/main/week5/day5.ipynb 的方式，用 llm 來做資料切分、特徵、模型、輸出、決策等內容
+9. OPENAI_API_KEY 在 .env 檔案中
+10. 將資料切分、特徵、模型、輸出、決策等內容上面所有內容寫進 knowledge-base/risk-control/credit-card.md 文件中
+11. 將報告格式規範寫進 knowledge-base/risk-control/credit-card.md 文件中
+12. 寫一個 README.md 文件來說明如何使用此專案
+
+---
+
+報告內容如下:
+
+## 報告建議章節（你可以直接套用）
+
+### 1) 個案摘要（1頁內）
+
+* 客戶 ID、額度 `LIMIT_BAL`、年齡 `AGE`、（必要時）客群分群（例如：額度區間/年齡帶）
+* 本次預測結論：**下月違約機率 PD = x%**（以及是否超過你的決策門檻）
+* 風險等級：例如 Low / Medium / High（或 A/B/C/D）
+
+> 小提醒：若要符合模型治理/稽核，摘要要能讓「不熟模型的人」也看懂結論與用法。([聯邦儲備系統][2])
+
+---
+
+### 2) 模型輸出與決策依據
+
+* **PD（違約機率）**、決策門檻（例如 PD ≥ 0.35 判為高風險）
+* 本次採用的解釋方法：建議用 **SHAP / 特徵貢獻度**產出「此客戶為什麼被判高風險」的**局部解釋**（local explanation）([DataCamp][3])
+* （若你們有）模型版本、評估指標（AUC/KS）、資料期間
+
+---
+
+### 3) 主要違約原因（Reason Codes，Top 3–5）
+
+這段是報告的靈魂：用「可驗證的客戶數據」寫成白話原因。格式建議固定：
+
+**原因碼模板（每一條原因都用同一模板）**
+
+* **原因**（一句話）
+* **證據（欄位值 + 趨勢）**：最近 1–6 個月怎麼變
+* **相對位置**：與同客群/全體相比（百分位、是否異常）
+* **對 PD 的方向與影響**：推高 PD（可用 SHAP 值大小佐證）([DataCamp][3])
+* **可行改善槓桿**：做什麼行為 PD 可能下降（可用簡單情境分析/反事實）
+
+**用你這份資料最常見的原因碼例子（可直接寫進報告）**
+
+1. **近期逾期/延遲還款增加**：`PAY_0` 高、或 `PAY_0~PAY_6` 出現連續正值（逾期月數）
+2. **繳款不足導致欠款累積**：`PAY_AMT1` 明顯低於 `BILL_AMT1`，且差距持續存在
+3. **高使用率（額度吃緊）**：`BILL_AMT1 / LIMIT_BAL` 偏高，且近月上升
+4. **帳單金額上升但繳款未同步上升**：`BILL_AMT` 上行、`PAY_AMT` 無法跟上
+5. **近期行為突然惡化（變化幅度大）**：例如從 `PAY_3=0` 變成 `PAY_0=2`
+
+> 若內容會用在對客戶的「不利決策」說明（例如降額、拒絕、調整條件），法律/監理期待的是「**具體原因**」，不能只給模糊說法；即使用複雜模型也一樣要能講清楚主要原因。([Consumer Financial Protection Bureau][1])
+
+---
+
+### 4) 行為趨勢分析（用圖表把證據畫出來）
+
+把「原因碼」用圖表佐證，閱讀體驗會非常好。
+
+---
+
+### 5) 風險影響與損失觀點（可選，但很風控）
+
+如果你們同時在看損失，可加一小段：
+
+* **預期損失 EL = PD × LGD × EAD**（若 LGD/EAD 暫時用固定假設也可以）([assets.kpmg.com][4])
+
+---
+
+### 6) 建議處置與後續監控
+
+依風險等級給動作，例如：
+
+* 高風險：提前關懷/提醒、降低循環額度、提高監控頻率、人工覆核
+* 中風險：觀察 + 提醒（特別盯 `PAY_0` 與使用率）
+* 設定 **early warning triggers**（例如：`PAY_0 >= 1` 或 `util_1 > 0.8` 觸發）
+
+---
+
+### 7) 侷限與注意事項（報告最後一段）
+
+* 這是機率預測，不是「必然」
+* 解釋是「模型在此資料下的主要驅動因子」，不等於因果
+* 模型治理：版本、適用範圍、資料品質（這類文件化要求在模型風險管理框架中很常見）([聯邦儲備系統][2])
+
+---
+
+## 建議你畫的圖表（最實用的 7 張），圖表要畫在報告裡面
+
+以下都能用你資料集的欄位完成：
+
+1. **逾期狀態時間軸（PAY_6→PAY_0）**
+
+* 圖型：折線或階梯圖
+* 重點：是否「連續逾期」或「最近惡化」
+
+2. **帳單金額 vs 實際繳款（BILL_AMT1~6 與 PAY_AMT1~6）**
+
+* 圖型：雙折線 / 柱線圖
+* 重點：缺口（欠款累積）
+
+3. **使用率趨勢（BILL_AMTt / LIMIT_BAL）**
+
+* 圖型：折線
+* 重點：是否逼近額度上限
+
+4. **繳款比趨勢（PAY_AMTt / BILL_AMTt）**
+
+* 圖型：折線
+* 重點：是否長期低於 1
+
+5. **SHAP 影響力條形圖（Top 10 features）**
+
+* 圖型：水平 bar
+* 重點：本客戶「最主要的 3–5 個原因」([DataCamp][3])
+
+6. **SHAP 瀑布圖（waterfall）**
+
+* 圖型：waterfall
+* 重點：從平均風險一路被哪些因子推到高 PD（非常適合寫報告）
+
+7. **與同客群比較圖（boxplot/percentile）**
+
+* 例如：把此客戶的 `util_1、delin_cnt、pay_ratio_1` 標在分布上
+* 重點：讓讀者一眼看到「他到底有多異常」
+
+
+
+
+
+
+-------------------------------------------------------------------------------------------------------
+
+
+
+## 1) 定義你要預測的事
+
+* **違約事件（Y）**：`default.payment.next.month`（1=下月違約，0=未違約） ([archive.ics.uci.edu][1])
+* **觀測窗**：April–Sep 2005 的歷史資料來預測「下一個月」是否違約（資料集原始定義如此） ([archive.ics.uci.edu][1])
+
+---
+
+## 2) 特徵處理（最重要：PAY_* 的解讀與整理）
+
+### (A) 直接使用原始欄位（建模可行）
+
+* `PAY_0 ~ PAY_6`：6 個月還款狀態
+
+  * 常見編碼：**-2=無消費、-1=如期繳清、0=使用循環信用、1~9=逾期月數** ([inseaddataanalytics.github.io][2])
+* `BILL_AMT1 ~ BILL_AMT6`：6 個月帳單金額（NT$） ([archive.ics.uci.edu][1])
+* `PAY_AMT1 ~ PAY_AMT6`：6 個月實際繳款金額（NT$） ([archive.ics.uci.edu][1])
+* `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`：基本資料 ([archive.ics.uci.edu][1])
+
+### (B) 建議加做幾個「風控常用衍生特徵」（通常會明顯提升效果）
+
+用現有欄位就能算：
+
+1. **近月使用率（Utilization）**
+   [
+   util_1=\frac{\max(BILL_AMT1,0)}{\max(LIMIT_BAL,1)}
+   ]
+2. **近月繳款比（Payment Ratio）**
+   [
+   pay_ratio_1=\frac{PAY_AMT1}{\max(BILL_AMT1,1)}
+   ]
+3. **近 6 月逾期次數**
+   [
+   delin_cnt=\sum_{k\in{0,2,3,4,5,6}} \mathbf{1}(PAY_k \ge 1)
+   ]
+4. **最大逾期月數**
+   [
+   delin_max=\max(PAY_0,PAY_2,\dots,PAY_6)
+   ]
+
+---
+
+## 3) 模型本體：用 Logistic Regression 做「PD（違約機率）」最標準
+
+### (A) 機率計算公式（核心）
+
+訓練好係數後，對任一客戶計算：
+[
+z=\beta_0+\sum_{i=1}^{p}\beta_i x_i
+]
+[
+PD=\Pr(Y=1)=\frac{1}{1+e^{-z}}
+]
+這個 **PD** 就是你要的「下個月違約機率」。
+
+> 為什麼風控常用它：輸出就是機率、好校準、易解釋，也方便做分數卡。
+
+### (B) 想做「分數卡（Scorecard）」：把 PD 轉成分數（可決策用）
+
+分數卡常用「PDO（Points to Double Odds）」轉換（銀行/信評很常見）：
+
+* 先把機率變成 **odds**：
+  [
+  odds=\frac{1-PD}{PD}
+  ]
+* 設定：
+
+  * **PDO**：分數每增加 PDO 點，odds 會「加倍」
+  * **BaseScore / BaseOdds**：基準分數與基準 odds
+* 轉換公式：
+  [
+  Factor=\frac{PDO}{\ln 2}
+  ]
+  [
+  Offset=BaseScore - Factor\cdot \ln(BaseOdds)
+  ]
+  [
+  Score=Offset + Factor\cdot \ln(odds)
+  ]
+  這些是業界常見定義與寫法（SAS 文件/教學資料都有同樣結構）。([SAS 幫助中心][3])
+
+---
+
+## 4) 最後一步：把 PD/Score 變成「是否違約」的判斷（Cutoff）
+
+你有兩種常見做法：
+
+### 做法 1：純分類（Kaggle 常用）
+
+選一個門檻 (t)：
+
+* 若 (PD \ge t) → 預測違約（1）
+* 否則 → 不違約（0）
+
+(t) 可以用驗證集去找「讓 F1 / Recall / Precision / KS 最符合你目標」的值。
+
+### 做法 2：風控決策（更貼近銀行）
+
+用 **Expected Loss（預期損失）**做決策更合理：
+[
+EL = PD \times LGD \times EAD
+]
+
+* PD：你的模型輸出
+* LGD：違約後損失率（可先用常數或歷史估）
+* EAD：曝險（信用卡可先用近月帳單或額度/已用額近似）
+  這是標準風險框架公式。([Corporate Finance Institute][4])
+
+設定規則例如：
+
+* 若 (EL) 大於你可接受風險（或利潤）→ 判定高風險（等同預測違約/拒貸/降額/人工覆核）
+
+---
+
+## 5) 一個「可直接照做」的落地流程（不講廢話版）
+
+1. **資料切分**：Stratified train/valid/test
+2. **特徵**：原始欄位 +（util、pay_ratio、delin_cnt、delin_max…）
+3. **模型**：Logistic Regression（可加 class_weight 或調閾值）
+4. **輸出**：PD（必要時做校準）
+5. **決策**：用閾值 (t) 或用 (EL=PD\times LGD\times EAD)
+6. **上線**：輸出 PD/Score + 風險分層（A/B/C/D）
+
+---
+
+
+
+1. **目標**
+
+   * 使用 `datasets/credit-card/Credit_Card_train.csv` 訓練違約預測模型，目標欄位：`default.payment.next.month`（1=下月違約, 0=未違約）。資料為 2005/04–2005/09 的歷史觀測窗。([archive.ics.uci.edu][1])
+   * 輸出：每位客戶的 `PD`（機率）與決策結果（threshold 或 EL 兩種模式可選）。
+
+2. **環境**
+
+   * 建立 Miniforge/Conda 環境：`financial-risk-control`
+   * 專案使用 `.env` 讀取 `OPENAI_API_KEY`
+
+3. **資料切分（deterministic）**
+
+   * 將 train 檔切為 `train/valid/test = 80/10/10`
+   * 必須 stratify by `default.payment.next.month`
+   * 固定 `random_state`（由 `config.yaml` 控制）
+   * **嚴禁** test 參與任何訓練或調參
+
+4. **特徵**
+
+   * 原始欄位 + 衍生特徵（util_1、pay_ratio_1、delin_cnt、delin_max…）
+   * PAY_* 值域處理規則：
+
+     * 若出現 -2、-1、0、1–9：依專案定義處理；並在文件註明資料版本差異（UCI 與常見整理版可能不同）。([archive.ics.uci.edu][1])
+   * 所有需要 fit 的統計（標準化/percentile 等）只能用 train fit，valid/test 只能 transform
+
+5. **模型**
+
+   * 主模型：XGBoost（binary classification，輸出 `predict_proba` 作為 PD）
+   * （可選）Baseline：Logistic Regression（對照用）
+   * class imbalance 要處理（scale_pos_weight 或其他方法，寫在 config）
+
+6. **評估**
+
+   * 至少輸出：AUC、PR-AUC、KS、Confusion Matrix（依決策模式）
+   * 產出 `metrics.json` 與一張 summary 圖表（例如 ROC/PR）
+
+7. **決策（使用者可選）**
+
+   * `decision_mode`：
+
+     * `threshold`：若 `PD >= pd_threshold` → high risk
+     * `expected_loss`：`EL = PD * LGD * EAD`
+
+       * `LGD`、`EAD` 計算模式、`el_threshold` 全部可在 config 調整
+   * 輸出欄位需包含：`PD`、`decision`、`risk_band`、`decision_mode`、（若 EL）`EAD/LGD/EL`
+
+8. **解釋（必須可驗證）**
+
+   * 使用 SHAP 產出：
+
+     * global feature importance（全體）
+     * local explanation（每個被判高風險者 Top 3–5 reason codes）
+   * reason codes 必須結構化保存（JSON/CSV），再渲染成報告文字
+
+9. **報告（Word, docx）**
+
+   * 對「被判高風險」者生成 Word 報告（可用 `max_reports` 限制 Top N）
+   * 報告章節與 7 張圖（逾期時間軸、帳單vs繳款、使用率趨勢、繳款比趨勢、SHAP bar、SHAP waterfall、同客群對比）
+   * 每份報告需包含：PD、決策依據、Top reasons（含欄位值/趨勢/分位數/SHAP）
+   * 報告輸出路徑：`reports/flagged/{customer_id}.docx`
+
+10. **最終測試**
+
+* 使用 `datasets/credit-card/Credit_Card_test.csv` 進行推論
+* 產出 `predictions/test_predictions.csv`
+
+11. **Agentic AI 實作方式（參考 week5/day5.ipynb）**
+
+* 使用 `gpt-4.1-nano` 作為規劃/生成/解釋 LLM
+* `text-embedding-3-large` 建立 knowledge base 索引
+* 產生的所有結論（切分、特徵、決策、報告）必須由程式計算驗證，不可僅靠文字敘述。([GitHub][2])
+
+12. **文件與專案輸出**
+
+* 將「資料切分、特徵、模型、輸出、決策、報告格式規範」完整寫入：
+
+  * `knowledge-base/risk-control/credit-card.md`
+* 另外提供 `README.md`：
+
+  * 安裝/環境建立
+  * 訓練、評估、推論、產報告的指令
+  * 參數如何在 `config.yaml` 調整
+
+---
+
+報告內容如下:
+
+## 報告建議章節（你可以直接套用）
+
+### 1) 個案摘要（1頁內）
+
+* 客戶 ID、額度 `LIMIT_BAL`、年齡 `AGE`、（必要時）客群分群（例如：額度區間/年齡帶）
+* 本次預測結論：**下月違約機率 PD = x%**（以及是否超過你的決策門檻）
+* 風險等級：例如 Low / Medium / High（或 A/B/C/D）
+
+> 小提醒：若要符合模型治理/稽核，摘要要能讓「不熟模型的人」也看懂結論與用法。([聯邦儲備系統][2])
+
+---
+
+### 2) 模型輸出與決策依據
+
+* **PD（違約機率）**、決策門檻（例如 PD ≥ 0.35 判為高風險）
+* 本次採用的解釋方法：建議用 **SHAP / 特徵貢獻度**產出「此客戶為什麼被判高風險」的**局部解釋**（local explanation）([DataCamp][3])
+* （若你們有）模型版本、評估指標（AUC/KS）、資料期間
+
+---
+
+### 3) 主要違約原因（Reason Codes，Top 3–5）
+
+這段是報告的靈魂：用「可驗證的客戶數據」寫成白話原因。格式建議固定：
+
+**原因碼模板（每一條原因都用同一模板）**
+
+* **原因**（一句話）
+* **證據（欄位值 + 趨勢）**：最近 1–6 個月怎麼變
+* **相對位置**：與同客群/全體相比（百分位、是否異常）
+* **對 PD 的方向與影響**：推高 PD（可用 SHAP 值大小佐證）([DataCamp][3])
+* **可行改善槓桿**：做什麼行為 PD 可能下降（可用簡單情境分析/反事實）
+
+**用你這份資料最常見的原因碼例子（可直接寫進報告）**
+
+1. **近期逾期/延遲還款增加**：`PAY_0` 高、或 `PAY_0~PAY_6` 出現連續正值（逾期月數）
+2. **繳款不足導致欠款累積**：`PAY_AMT1` 明顯低於 `BILL_AMT1`，且差距持續存在
+3. **高使用率（額度吃緊）**：`BILL_AMT1 / LIMIT_BAL` 偏高，且近月上升
+4. **帳單金額上升但繳款未同步上升**：`BILL_AMT` 上行、`PAY_AMT` 無法跟上
+5. **近期行為突然惡化（變化幅度大）**：例如從 `PAY_3=0` 變成 `PAY_0=2`
+
+> 若內容會用在對客戶的「不利決策」說明（例如降額、拒絕、調整條件），法律/監理期待的是「**具體原因**」，不能只給模糊說法；即使用複雜模型也一樣要能講清楚主要原因。([Consumer Financial Protection Bureau][1])
+
+---
+
+### 4) 行為趨勢分析（用圖表把證據畫出來）
+
+把「原因碼」用圖表佐證，閱讀體驗會非常好。
+
+---
+
+### 5) 風險影響與損失觀點（可選，但很風控）
+
+如果你們同時在看損失，可加一小段：
+
+* **預期損失 EL = PD × LGD × EAD**（若 LGD/EAD 暫時用固定假設也可以）([assets.kpmg.com][4])
+
+---
+
+### 6) 建議處置與後續監控
+
+依風險等級給動作，例如：
+
+* 高風險：提前關懷/提醒、降低循環額度、提高監控頻率、人工覆核
+* 中風險：觀察 + 提醒（特別盯 `PAY_0` 與使用率）
+* 設定 **early warning triggers**（例如：`PAY_0 >= 1` 或 `util_1 > 0.8` 觸發）
+
+---
+
+### 7) 侷限與注意事項（報告最後一段）
+
+* 這是機率預測，不是「必然」
+* 解釋是「模型在此資料下的主要驅動因子」，不等於因果
+* 模型治理：版本、適用範圍、資料品質（這類文件化要求在模型風險管理框架中很常見）([聯邦儲備系統][2])
+
+---
+
+## 建議你畫的圖表（最實用的 7 張），圖表要畫在報告裡面
+
+以下都能用你資料集的欄位完成：
+
+1. **逾期狀態時間軸（PAY_6→PAY_0）**
+
+* 圖型：折線或階梯圖
+* 重點：是否「連續逾期」或「最近惡化」
+
+2. **帳單金額 vs 實際繳款（BILL_AMT1~6 與 PAY_AMT1~6）**
+
+* 圖型：雙折線 / 柱線圖
+* 重點：缺口（欠款累積）
+
+3. **使用率趨勢（BILL_AMTt / LIMIT_BAL）**
+
+* 圖型：折線
+* 重點：是否逼近額度上限
+
+4. **繳款比趨勢（PAY_AMTt / BILL_AMTt）**
+
+* 圖型：折線
+* 重點：是否長期低於 1
+
+5. **SHAP 影響力條形圖（Top 10 features）**
+
+* 圖型：水平 bar
+* 重點：本客戶「最主要的 3–5 個原因」([DataCamp][3])
+
+6. **SHAP 瀑布圖（waterfall）**
+
+* 圖型：waterfall
+* 重點：從平均風險一路被哪些因子推到高 PD（非常適合寫報告）
+
+7. **與同客群比較圖（boxplot/percentile）**
+
+* 例如：把此客戶的 `util_1、delin_cnt、pay_ratio_1` 標在分布上
+* 重點：讓讀者一眼看到「他到底有多異常」
+
+
+
+
+--------------------------------------------------3--------------------------------------------------
+
+
+
+
+
+## 1) 定義你要預測的事
+
+* **違約事件（Y）**：`default.payment.next.month`（1=下月違約，0=未違約） ([archive.ics.uci.edu][1])
+* **觀測窗**：April–Sep 2005 的歷史資料來預測「下一個月」是否違約（資料集原始定義如此） ([archive.ics.uci.edu][1])
+
+---
+
+## 2) 特徵處理（最重要：PAY_* 的解讀與整理）
+
+### (A) 直接使用原始欄位（建模可行）
+
+* `PAY_0 ~ PAY_6`：6 個月還款狀態
+
+  * 常見編碼：**-2=無消費、-1=如期繳清、0=使用循環信用、1~9=逾期月數** ([inseaddataanalytics.github.io][2])
+* `BILL_AMT1 ~ BILL_AMT6`：6 個月帳單金額（NT$） ([archive.ics.uci.edu][1])
+* `PAY_AMT1 ~ PAY_AMT6`：6 個月實際繳款金額（NT$） ([archive.ics.uci.edu][1])
+* `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`：基本資料 ([archive.ics.uci.edu][1])
+
+### (B) 建議加做幾個「風控常用衍生特徵」（通常會明顯提升效果）
+
+用現有欄位就能算：
+
+1. **近月使用率（Utilization）**
+   [
+   util_1=\frac{\max(BILL_AMT1,0)}{\max(LIMIT_BAL,1)}
+   ]
+2. **近月繳款比（Payment Ratio）**
+   [
+   pay_ratio_1=\frac{PAY_AMT1}{\max(BILL_AMT1,1)}
+   ]
+3. **近 6 月逾期次數**
+   [
+   delin_cnt=\sum_{k\in{0,2,3,4,5,6}} \mathbf{1}(PAY_k \ge 1)
+   ]
+4. **最大逾期月數**
+   [
+   delin_max=\max(PAY_0,PAY_2,\dots,PAY_6)
+   ]
+
+---
+
+## 3) 模型本體：用 Logistic Regression 做「PD（違約機率）」最標準
+
+### (A) 機率計算公式（核心）
+
+訓練好係數後，對任一客戶計算：
+[
+z=\beta_0+\sum_{i=1}^{p}\beta_i x_i
+]
+[
+PD=\Pr(Y=1)=\frac{1}{1+e^{-z}}
+]
+這個 **PD** 就是你要的「下個月違約機率」。
+
+> 為什麼風控常用它：輸出就是機率、好校準、易解釋，也方便做分數卡。
+
+### (B) 想做「分數卡（Scorecard）」：把 PD 轉成分數（可決策用）
+
+分數卡常用「PDO（Points to Double Odds）」轉換（銀行/信評很常見）：
+
+* 先把機率變成 **odds**：
+  [
+  odds=\frac{1-PD}{PD}
+  ]
+* 設定：
+
+  * **PDO**：分數每增加 PDO 點，odds 會「加倍」
+  * **BaseScore / BaseOdds**：基準分數與基準 odds
+* 轉換公式：
+  [
+  Factor=\frac{PDO}{\ln 2}
+  ]
+  [
+  Offset=BaseScore - Factor\cdot \ln(BaseOdds)
+  ]
+  [
+  Score=Offset + Factor\cdot \ln(odds)
+  ]
+  這些是業界常見定義與寫法（SAS 文件/教學資料都有同樣結構）。([SAS 幫助中心][3])
+
+---
+
+## 4) 最後一步：把 PD/Score 變成「是否違約」的判斷（Cutoff）
+
+你有兩種常見做法：
+
+### 做法 1：純分類（Kaggle 常用）
+
+選一個門檻 (t)：
+
+* 若 (PD \ge t) → 預測違約（1）
+* 否則 → 不違約（0）
+
+(t) 可以用驗證集去找「讓 F1 / Recall / Precision / KS 最符合你目標」的值。
+
+### 做法 2：風控決策（更貼近銀行）
+
+用 **Expected Loss（預期損失）**做決策更合理：
+[
+EL = PD \times LGD \times EAD
+]
+
+* PD：你的模型輸出
+* LGD：違約後損失率（可先用常數或歷史估）
+* EAD：曝險（信用卡可先用近月帳單或額度/已用額近似）
+  這是標準風險框架公式。([Corporate Finance Institute][4])
+
+設定規則例如：
+
+* 若 (EL) 大於你可接受風險（或利潤）→ 判定高風險（等同預測違約/拒貸/降額/人工覆核）
+
+---
+
+## 5) 一個「可直接照做」的落地流程（不講廢話版）
+
+1. **資料切分**：Stratified train/valid/test
+2. **特徵**：原始欄位 +（util、pay_ratio、delin_cnt、delin_max…）
+3. **模型**：Logistic Regression（可加 class_weight 或調閾值）
+4. **輸出**：PD（必要時做校準）
+5. **決策**：用閾值 (t) 或用 (EL=PD\times LGD\times EAD)
+6. **上線**：輸出 PD/Score + 風險分層（A/B/C/D）
+
+---
+
+以下是把你整份需求「去重＋補齊規格＋變成可驗收交付」後的**最終改寫版 Prompt**（你可以直接貼進 Agent 使用）。
+
+---
+
+# Credit Card Default Risk Control（Agentic AI 專案）— 最終 Prompt
+
+## A. 專案目標與資料定義
+
+1. **預測目標（Y）**
+
+* 欄位：`default.payment.next.month`（1=下月違約，0=未違約）。 ([archive.ics.uci.edu][1])
+* 資料觀測窗：2005/04–2005/09 的歷史行為資料，用來預測「下一個月」是否違約（資料集原始定義如此）。 ([archive.ics.uci.edu][1])
+
+2. **PAY_* 月份對應（必須寫入文件並用 profiling 驗證）**
+
+* `PAY_0`=2005/09、`PAY_2`=2005/08、…、`PAY_6`=2005/04（若你的 CSV 欄位命名與 UCI X6–X11 對應一致）。 ([archive.ics.uci.edu][1])
+* repayment status 的官方量尺：`-1=pay duly；1~9=逾期月數（9=九個月以上）`。 ([archive.ics.uci.edu][1])
+* **兼容規則**：若資料實際出現 `PAY in {0, -2}`（常見於整理版），必須先輸出頻率表與其對應的 `BILL_AMT`/`PAY_AMT` 分布，並在文件註明這是資料版本差異；必要時將其標為 `undocumented_state`，不要硬套語意。 ([archive.ics.uci.edu][1])
+
+---
+
+## B. 環境與專案結構（必須可重跑）
+
+0. **建立 Miniforge/Conda 環境**
+
+* 環境名：`financial-risk-control`
+* 必須提供可重現安裝方式（`environment.yml` 或 `requirements.txt` + README 指令）。
+* Conda 建環境方式可參考官方用法（但以專案檔案為準）。 ([Conda Documentation][2])
+
+1. **API Key**
+
+* `OPENAI_API_KEY` 存放於 `.env`，程式使用 `python-dotenv` 讀取。
+
+2. **建議資料夾結構（可調整但需一致）**
+
+* `datasets/credit-card/`（輸入資料：`Credit_Card_train.csv`, `Credit_Card_test.csv`）
+* `src/`（pipeline、訓練、推論、報告）
+* `configs/config.yaml`（所有可調參數）
+* `artifacts/`（模型、前處理、校準器、特徵清單、訓練統計量）
+* `predictions/`（推論結果 csv）
+* `reports/flagged/`（個案 docx）
+* `knowledge-base/risk-control/credit-card.md`（完整文件規範）
+* `README.md`
+
+---
+
+## C. Agentic AI 實作方式（參考 week5/day5.ipynb 的精神）
+
+> 核心原則：LLM 用來「規劃、產生程式碼、產生結構化解釋文字草稿、整理文件」，**所有切分/特徵/訓練/評估/SHAP/決策都必須由程式計算驗證**，不可只靠 LLM 文字描述。
+
+* LLM：`gpt-4.1-nano` ([OpenAI Developers][3])
+* Embedding：`text-embedding-3-large`，用來做 knowledge base 索引/檢索（RAG）。 ([OpenAI Developers][4])
+* 參考做法：使用 `.env`、Pydantic schema、Chroma（或等價 vector store）持久化索引、LLM 協助 chunking/重寫的模式（但本專案 chunking 主要針對文件與規範，不是用來決定資料切分）。 ([GitHub][5])
+
+---
+
+## D. Pipeline 規格（deterministic + 可驗收）
+
+### D1) 資料讀取與 Profiling（必做）
+
+* 讀取 `datasets/credit-card/Credit_Card_train.csv`
+* 輸出 `artifacts/data_profile.json`，至少包含：
+
+  * 欄位型態、缺失率、基本統計（min/max/mean/quantile）、類別欄位 unique 值、疑似異常值清單
+  * `PAY_*` 的值域分布（特別標記是否出現 -2/0）
+* 若存在 `ID`（或類似主鍵欄位），**只能當主鍵不可進模型**；若無 ID，建立 `case_id`（row index）。
+
+### D2) 資料切分（必做、可重現）
+
+* 將 `Credit_Card_train.csv` 切成 `train/valid/test = 80/10/10`
+* 必須 `stratify` by `default.payment.next.month`
+* 固定 `random_state` 由 `config.yaml` 控制
+* 產出 `artifacts/splits.csv`（每筆資料：case_id + split 標籤），以利稽核重現
+* **嚴禁**任何方式讓 test 參與訓練/特徵 fit/調參
+
+### D3) 特徵工程（必做）
+
+1. 原始欄位（可直接用）
+
+* `PAY_0 ~ PAY_6`
+* `BILL_AMT1 ~ BILL_AMT6`
+* `PAY_AMT1 ~ PAY_AMT6`
+* `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`
+
+2. 衍生特徵（必做，全部由現有欄位計算）
+
+* `util_1 = max(BILL_AMT1, 0) / max(LIMIT_BAL, 1)`
+* `pay_ratio_1 = PAY_AMT1 / max(BILL_AMT1, 1)`（若 BILL_AMT1 <= 0，另加 indicator：`bill_amt1_nonpos=1`）
+* `delin_cnt = sum( 1(PAY_k >= 1) )`，k ∈ {0,2,3,4,5,6}
+* `delin_max = max(PAY_0, PAY_2, …, PAY_6)`（若出現 undocumented_state，要先定義如何納入 max：可用原值或轉為 NA 再用 nanmax，規則寫入文件）
+
+3. 類別欄位處理（必寫規則）
+
+* `SEX/EDUCATION/MARRIAGE` 視為類別：
+
+  * 若採 one-hot：需保存 encoder 到 `artifacts/preprocess.pkl`
+  * 若採 XGBoost 原生類別：需明確版本/參數與做法（並驗收可重跑）
+
+4. **嚴格避免資料洩漏**
+
+* 任何需要 fit 的統計（scaler、分位數、箱型圖分布基準、percentile 基準）**只可用 train fit**；valid/test 只能 transform。
+
+### D4) 模型訓練（主模型 XGBoost，baseline 可選）
+
+1. **主模型：XGBoost（二元分類）**
+
+* Objective：`binary:logistic`（輸出為機率分數，用作 PD） ([xgboost.readthedocs.io][6])
+* 需支援 class imbalance（例如 `scale_pos_weight`）並放入 `config.yaml`
+* 訓練需使用 valid 做 early stopping（若啟用）
+* 產出：`artifacts/model.xgb`、`artifacts/feature_list.json`
+
+2. **Baseline（可選）：Logistic Regression**
+
+* 只用作對照，不做 scorecard 也可
+* 若做 scorecard，需額外在文件中規範 PDO/BaseScore/BaseOdds（可選功能，不影響主交付）
+
+### D5) 機率校準（建議預設啟用，至少必須支援）
+
+> 因為你要用 PD 做 threshold/EL 決策，必須支援校準選項。
+
+* `calibration: none | sigmoid | isotonic`（由 config 控制）
+* 使用 `valid` 作為校準資料（與訓練資料分離） ([scikit-learn.org][7])
+* 指標至少包含：Brier score + calibration curve 圖。 ([scikit-learn.org][8])
+* 產出：`artifacts/calibrator.pkl`（若啟用）
+
+### D6) 評估與驗收輸出（必做）
+
+* 在 `valid` 與 `test`（切分得到的那份 test）輸出：
+
+  * ROC-AUC、PR-AUC、KS、F1/Precision/Recall（依決策模式與門檻）
+  * Confusion Matrix（threshold 模式）
+  * Brier score（若有校準或 decision 依賴 PD） ([scikit-learn.org][8])
+* 產出 `artifacts/metrics.json`
+* 產出至少一張 summary 圖（ROC 或 PR + Calibration 可分開存圖）
+
+---
+
+## E. 決策層（使用者可選，必須同一套介面）
+
+### E1) Decision Mode（config 可選）
+
+* `decision_mode: threshold | expected_loss`
+
+### E2) Mode 1：Threshold
+
+* 規則：`PD >= pd_threshold` → `decision=1(HighRisk)` 否則 `decision=0(LowRisk)`
+* `pd_threshold` 由 `config.yaml` 控制
+* 需提供 helper：在 valid 上可搜尋最佳門檻（例如最大 F1、或 KS 最大），但最終採用哪個門檻必須寫入 run metadata。
+
+### E3) Mode 2：Expected Loss（EL）
+
+* `EL = PD * LGD * EAD`
+* 必須在 config 提供：
+
+  * `lgd`（預設值必填，例如 0.9）
+  * `ead_mode: bill_amt1 | limit_bal | limit_bal_times_util`
+  * `el_threshold`（預設值必填）
+* 規則：`EL >= el_threshold` → `decision=1(HighRisk)` 否則 LowRisk
+
+### E4) Risk Band（必做）
+
+* 依 `PD` 或 `EL` 切成 A/B/C/D 或 Low/Med/High（由 config 提供分段），並輸出 `risk_band`
+
+### E5) 推論輸出欄位（必做）
+
+對每筆推論（valid/test/最終外部 test）至少輸出：
+
+* `case_id`（或原始 ID）
+* `PD`
+* `decision_mode`
+* `decision`
+* `risk_band`
+* 若 EL：`EAD, LGD, EL`
+
+---
+
+## F. 解釋層（SHAP + Reason Codes，必須可驗證）
+
+1. **SHAP（必做）**
+
+* 需產出：
+
+  * global importance（全體 top features）
+  * local explanation（每個被判 HighRisk 的個案）
+* Waterfall 圖用於單一個案，說明如何從 base value 推到個案輸出。 ([SHAP][9])
+
+2. **Reason Codes（必須結構化保存，再渲染成報告）**
+
+* 對每個 HighRisk 個案產出 Top 3–5 reasons（可由 config 控制最大條數）
+* 每個 reason 必須包含且可回溯：
+
+  * `reason_code`（固定字典/枚舉）
+  * `title`（一句話）
+  * `evidence`（欄位值 + 1–6 月趨勢）
+  * `percentile`（相對於 train 分布，必須由程式計算）
+  * `shap_value`（該特徵/群組的局部貢獻）
+* 先輸出 `reports/reasons/{case_id}.json`（或合併成一個 jsonl），**再**把它渲染進 docx
+
+3. **合規式約束（避免「胡寫理由」）**
+
+* 若報告用於不利決策（降額/拒絕/人工覆核），理由必須「準確描述實際被考慮/被評分的因素」，且一般不宜超過四個 principal reasons。 ([Consumer Financial Protection Bureau][10])
+
+---
+
+## G. Word 報告（docx）規格（必做）
+
+### G1) 產生範圍（避免爆量，必做）
+
+* 只對 `decision=HighRisk` 產報告
+* 並提供 `max_reports`（預設必填，例如 50）：只輸出 PD/EL 最高的 Top N 報告
+* 其他 HighRisk 仍需輸出清單：`reports/flagged_list.csv`
+
+### G2) 每份報告必備章節（照你給的模板，但加上可驗證要求）
+
+1. 個案摘要（1頁內）
+2. 模型輸出與決策依據（PD/EL、門檻、模型版本、資料期間）
+3. 主要違約原因（Reason Codes Top 3–5；每條都要有 evidence + percentile + SHAP）
+4. 行為趨勢分析（用圖表佐證）
+   5)（可選）損失觀點（EL）
+5. 建議處置與後續監控（含 triggers）
+6. 侷限與注意事項（機率非必然、解釋非因果、適用範圍）
+
+### G3) 報告必備 7 張圖（每張圖都要指定來源欄位）
+
+1. `PAY_6→PAY_0` 逾期狀態時間軸（line/step）
+2. `BILL_AMT1~6` vs `PAY_AMT1~6`（雙折線或柱線）
+3. 使用率趨勢（`BILL_AMTt/LIMIT_BAL`）
+4. 繳款比趨勢（`PAY_AMTt/max(BILL_AMTt,1)`）
+5. SHAP Top10 bar（global 或 local 皆可，但報告內要有 local top reasons）
+6. SHAP waterfall（單一個案必須）
+7. 與同客群比較（boxplot 或 percentile line，基準分布用 train fit）
+
+> 圖表先存成 `reports/figures/{case_id}_*.png`，再插入 docx。
+
+### G4) 報告輸出路徑
+
+* `reports/flagged/{case_id}.docx`
+
+---
+
+## H. 最終外部測試（必做）
+
+* 使用 `datasets/credit-card/Credit_Card_test.csv` 做推論（此檔不含 label 也可）
+* 產出 `predictions/test_predictions.csv`（欄位規格同上 + reason_code_id/summary）
+* 若可取得 label（你自行補或資料內含），則也輸出 metrics（可選）
+
+---
+
+## I. 文件交付（必做）
+
+1. `knowledge-base/risk-control/credit-card.md` 必須包含：
+
+* 資料定義與欄位字典（含 PAY 月份對應與值域兼容策略） ([archive.ics.uci.edu][1])
+* Splitting 規格（deterministic + splits.csv）
+* 特徵工程公式與 edge cases（負值、分母為 0、unknown 類別）
+* 模型（XGBoost + 可選 Logistic baseline）與參數
+* 校準（可選項、何時必須用、Brier/curve） ([scikit-learn.org][7])
+* 決策（threshold / EL）與 config 參數表
+* SHAP 與 reason codes 的 JSON schema、生成規則、圖表清單 ([SHAP][9])
+* 報告格式規範（章節、圖表、max_reports、路徑）
+
+2. `README.md` 必須包含：
+
+* 建環境指令（Miniforge/Conda）
+* 設定 `.env`（OPENAI_API_KEY）
+* 如何訓練/評估/推論/產報告（提供 CLI 範例）
+* 如何調整 `configs/config.yaml`（列出所有參數）
+
+---
+
+## J. Config（必做：集中管理所有可調參數）
+
+在 `configs/config.yaml` 至少提供以下（你可加更多，但不得散落在程式碼）：
+
+* `random_state`
+* `split: {train:0.8, valid:0.1, test:0.1}`
+* `model: {type:xgboost, params:{...}, early_stopping_rounds:..., scale_pos_weight:...}`
+* `calibration: none|sigmoid|isotonic`
+* `decision_mode: threshold|expected_loss`
+* `pd_threshold`
+* `lgd`
+* `ead_mode`
+* `el_threshold`
+* `risk_bands`（PD/EL 分段）
+* `max_reports`
+* `top_k_reasons`
+* `output_paths`（artifacts/predictions/reports）
+
+---
+
+## K. 驗收清單（跑完必須存在的檔案）
+
+* `artifacts/data_profile.json`
+* `artifacts/splits.csv`
+* `artifacts/model.xgb`
+* `artifacts/preprocess.pkl`（含 encoder/feature pipeline）
+* `artifacts/metrics.json`
+* `predictions/test_predictions.csv`
+* `reports/flagged_list.csv`
+* `reports/flagged/*.docx`（數量 ≤ max_reports）
+* `knowledge-base/risk-control/credit-card.md`
+* `README.md`
+
+---
+
+### 參考依據（供 Agent 寫文件時引用）
+
+* UCI dataset 定義（月份對應、repayment status 量尺）。 ([archive.ics.uci.edu][1])
+* OpenAI：`gpt-4.1-nano`、`text-embedding-3-large` 模型文件。 ([OpenAI Developers][3])
+* scikit-learn：校準（sigmoid/isotonic）與 Brier score、calibration example。 ([scikit-learn.org][7])
+* SHAP：waterfall plot 說明（單筆預測解釋）。 ([SHAP][9])
+* ECOA / Reg B：不利決策原因需「準確反映實際考量因素」、且通常不超過四個 principal reasons；CFPB circular 強調複雜演算法也要提供具體理由。 ([Consumer Financial Protection Bureau][10])
+* 參考 notebook：Pydantic schema + `.env` + Chroma + embeddings 的 agentic/RAG 寫法。 ([GitHub][5])
+
+[1]: https://archive.ics.uci.edu/ml/datasets/default%2Bof%2Bcredit%2Bcard%2Bclients?utm_source=chatgpt.com "Default of Credit Card Clients"
+[2]: https://docs.conda.io/projects/conda/en/latest/user-guide/getting-started.html?utm_source=chatgpt.com "Getting started with conda"
+[3]: https://developers.openai.com/api/docs/models/gpt-4.1-nano?utm_source=chatgpt.com "GPT-4.1 nano Model | OpenAI API"
+[4]: https://developers.openai.com/api/docs/models/text-embedding-3-large?utm_source=chatgpt.com "text-embedding-3-large Model | OpenAI API"
+[5]: https://raw.githubusercontent.com/chioujryu/llm_engineering_unofficial/main/week5/day5.ipynb "raw.githubusercontent.com"
+[6]: https://xgboost.readthedocs.io/en/stable/parameter.html?utm_source=chatgpt.com "XGBoost Parameters — xgboost 3.2.0 documentation"
+[7]: https://scikit-learn.org/stable/modules/calibration.html?utm_source=chatgpt.com "1.16. Probability calibration"
+[8]: https://scikit-learn.org/stable/modules/generated/sklearn.metrics.brier_score_loss.html?utm_source=chatgpt.com "brier_score_loss"
+[9]: https://shap.readthedocs.io/en/latest/example_notebooks/api_examples/plots/waterfall.html?utm_source=chatgpt.com "waterfall plot — SHAP latest documentation"
+[10]: https://www.consumerfinance.gov/rules-policy/regulations/1002/9?utm_source=chatgpt.com "1002.9 Notifications."
+
+
+
+---
+
+報告內容如下:
+
+## 報告建議章節（你可以直接套用）
+
+### 1) 個案摘要（1頁內）
+
+* 客戶 ID、額度 `LIMIT_BAL`、年齡 `AGE`、（必要時）客群分群（例如：額度區間/年齡帶）
+* 本次預測結論：**下月違約機率 PD = x%**（以及是否超過你的決策門檻）
+* 風險等級：例如 Low / Medium / High（或 A/B/C/D）
+
+> 小提醒：若要符合模型治理/稽核，摘要要能讓「不熟模型的人」也看懂結論與用法。([聯邦儲備系統][2])
+
+---
+
+### 2) 模型輸出與決策依據
+
+* **PD（違約機率）**、決策門檻（例如 PD ≥ 0.35 判為高風險）
+* 本次採用的解釋方法：建議用 **SHAP / 特徵貢獻度**產出「此客戶為什麼被判高風險」的**局部解釋**（local explanation）([DataCamp][3])
+* （若你們有）模型版本、評估指標（AUC/KS）、資料期間
+
+---
+
+### 3) 主要違約原因（Reason Codes，Top 3–5）
+
+這段是報告的靈魂：用「可驗證的客戶數據」寫成白話原因。格式建議固定：
+
+**原因碼模板（每一條原因都用同一模板）**
+
+* **原因**（一句話）
+* **證據（欄位值 + 趨勢）**：最近 1–6 個月怎麼變
+* **相對位置**：與同客群/全體相比（百分位、是否異常）
+* **對 PD 的方向與影響**：推高 PD（可用 SHAP 值大小佐證）([DataCamp][3])
+* **可行改善槓桿**：做什麼行為 PD 可能下降（可用簡單情境分析/反事實）
+
+**用你這份資料最常見的原因碼例子（可直接寫進報告）**
+
+1. **近期逾期/延遲還款增加**：`PAY_0` 高、或 `PAY_0~PAY_6` 出現連續正值（逾期月數）
+2. **繳款不足導致欠款累積**：`PAY_AMT1` 明顯低於 `BILL_AMT1`，且差距持續存在
+3. **高使用率（額度吃緊）**：`BILL_AMT1 / LIMIT_BAL` 偏高，且近月上升
+4. **帳單金額上升但繳款未同步上升**：`BILL_AMT` 上行、`PAY_AMT` 無法跟上
+5. **近期行為突然惡化（變化幅度大）**：例如從 `PAY_3=0` 變成 `PAY_0=2`
+
+> 若內容會用在對客戶的「不利決策」說明（例如降額、拒絕、調整條件），法律/監理期待的是「**具體原因**」，不能只給模糊說法；即使用複雜模型也一樣要能講清楚主要原因。([Consumer Financial Protection Bureau][1])
+
+---
+
+### 4) 行為趨勢分析（用圖表把證據畫出來）
+
+把「原因碼」用圖表佐證，閱讀體驗會非常好。
+
+---
+
+### 5) 風險影響與損失觀點（可選，但很風控）
+
+如果你們同時在看損失，可加一小段：
+
+* **預期損失 EL = PD × LGD × EAD**（若 LGD/EAD 暫時用固定假設也可以）([assets.kpmg.com][4])
+
+---
+
+### 6) 建議處置與後續監控
+
+依風險等級給動作，例如：
+
+* 高風險：提前關懷/提醒、降低循環額度、提高監控頻率、人工覆核
+* 中風險：觀察 + 提醒（特別盯 `PAY_0` 與使用率）
+* 設定 **early warning triggers**（例如：`PAY_0 >= 1` 或 `util_1 > 0.8` 觸發）
+
+---
+
+### 7) 侷限與注意事項（報告最後一段）
+
+* 這是機率預測，不是「必然」
+* 解釋是「模型在此資料下的主要驅動因子」，不等於因果
+* 模型治理：版本、適用範圍、資料品質（這類文件化要求在模型風險管理框架中很常見）([聯邦儲備系統][2])
+
+---
+
+## 建議你畫的圖表（最實用的 7 張），圖表要畫在報告裡面
+
+以下都能用你資料集的欄位完成：
+
+1. **逾期狀態時間軸（PAY_6→PAY_0）**
+
+* 圖型：折線或階梯圖
+* 重點：是否「連續逾期」或「最近惡化」
+
+2. **帳單金額 vs 實際繳款（BILL_AMT1~6 與 PAY_AMT1~6）**
+
+* 圖型：雙折線 / 柱線圖
+* 重點：缺口（欠款累積）
+
+3. **使用率趨勢（BILL_AMTt / LIMIT_BAL）**
+
+* 圖型：折線
+* 重點：是否逼近額度上限
+
+4. **繳款比趨勢（PAY_AMTt / BILL_AMTt）**
+
+* 圖型：折線
+* 重點：是否長期低於 1
+
+5. **SHAP 影響力條形圖（Top 10 features）**
+
+* 圖型：水平 bar
+* 重點：本客戶「最主要的 3–5 個原因」([DataCamp][3])
+
+6. **SHAP 瀑布圖（waterfall）**
+
+* 圖型：waterfall
+* 重點：從平均風險一路被哪些因子推到高 PD（非常適合寫報告）
+
+7. **與同客群比較圖（boxplot/percentile）**
+
+* 例如：把此客戶的 `util_1、delin_cnt、pay_ratio_1` 標在分布上
+* 重點：讓讀者一眼看到「他到底有多異常」
+
+
+
+
+
+
+
+
+
+
+
+
+
+
+

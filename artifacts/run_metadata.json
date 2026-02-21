@@ -1,0 +1,5 @@
+{
+  "calibration": "sigmoid",
+  "best_threshold_on_valid": 0.20999999999999996,
+  "best_f1_on_valid": 0.5602294455066922
+}

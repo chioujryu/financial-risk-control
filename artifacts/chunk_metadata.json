@@ -1,0 +1,443 @@
+{
+  "chunks": [
+    {
+      "chunk_id": "chunk_0",
+      "original_text": "## Data Definition\n\n- Target `default.payment.next.month` (1 = default next month, 0 = non-default).\n- PAY month mapping:\n  - `PAY_0=2005/09`, `PAY_2=2005/08`, ..., `PAY_6=2005/04`\n- Repayment status scale (UCI original):\n  - `-1=pay duly`, `1..9=delay months`\n- Compatibility strategy:\n  - if `PAY in {0,-2}`, treat as `undocumented_state`;\n  - profile frequency and cross-check `BILL_AMT`/`PAY_AMT` distributions;\n  - never force undocumented values into official semantics.\n",
+      "refined_text": "以下為經過調整後的完整語意單元：\n\n## Data Definition\n\n- Target `default.payment.next.month` (1 = default next month, 0 = non-default).\n- PAY month mapping:\n  - `PAY_0=2005/09`, `PAY_2=2005/08`, ..., `PAY_6=2005/04`.\n- Repayment status scale (UCI original):\n  - `-1=pay duly`, `1..9=delay months`.\n- Compatibility strategy:\n  - If `PAY` in `{0, -2}`, treat as `undocumented_state`;\n  - Profile frequency and cross-check `BILL_AMT`/`PAY_AMT` distributions;\n  - Never force undocumented values into official semantics.",
+      "metadata": {
+        "keywords": [
+          "payment",
+          "default"
+        ],
+        "related_fields": [
+          "PAY_AMT",
+          "default.payment.next.month",
+          "PAY_0",
+          "UCI",
+          "PAY_2",
+          "PAY_6",
+          "BILL_AMT",
+          "PAY",
+          "undocumented_state"
+        ],
+        "section": "Data Definition",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_1",
+      "original_text": "## Splitting Spec\n\n- Input: `datasets/credit-card/Credit_Card_train.csv`\n- Split ratio: `train/valid/test = 80/10/10`\n- Deterministic: seeded by `random_state`\n- Stratify by target\n- Audit file: `artifacts/splits.csv` with `case_id, split`\n",
+      "refined_text": "以下為經過調整後的完整語意單元：\n\n本文件為拆分規範（Splitting Spec），內容如下：  \n- 輸入資料集：`datasets/credit-card/Credit_Card_train.csv`  \n- 拆分比例：訓練集/驗證集/測試集 = 80/10/10  \n- 拆分方式：使用固定的隨機種子 `random_state` 以確保結果的可重現性（Deterministic）  \n- 拆分時依據目標變數進行分層抽樣（Stratify by target）  \n- 產生的拆分結果將記錄於審核文件（Audit file）：`artifacts/splits.csv`，內容包含 `case_id` 與 `split` 欄位。",
+      "metadata": {
+        "keywords": [
+          "credit"
+        ],
+        "related_fields": [
+          "case_id",
+          "random_state",
+          "split"
+        ],
+        "section": "Splitting Spec",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_2",
+      "original_text": "## Feature Engineering\n\n- Raw fields:\n  - `PAY_0..PAY_6`\n  - `BILL_AMT1..BILL_AMT6`\n  - `PAY_AMT1..PAY_AMT6`\n  - `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`\n- Derived:\n  - `util_1 = max(BILL_AMT1,0)/max(LIMIT_BAL,1)`\n  - `pay_ratio_1 = PAY_AMT1/max(BILL_AMT1,1)`\n  - `bill_amt1_nonpos = 1(BILL_AMT1 <= 0)`\n  - `delin_cnt = sum(1(PAY_k>=1), k in {0,2,3,4,5,6})`\n  - `delin_max = max(PAY_0, PAY_2, PAY_3, PAY_4, PAY_5, PAY_6)`\n- Categorical handling:\n  - `SEX/EDUCATION/MARRIAGE` via one-hot encoder sav...",
+      "refined_text": "以下為經過調整後的完整語意單元：\n\n## Feature Engineering\n\n在原始資料中，包含以下欄位：\n- `PAY_0..PAY_6`\n- `BILL_AMT1..BILL_AMT6`\n- `PAY_AMT1..PAY_AMT6`\n- `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`\n\n經由特徵工程產生的衍生特徵包括：\n- `util_1 = max(BILL_AMT1, 0) / max(LIMIT_BAL, 1)`\n- `pay_ratio_1 = PAY_AMT1 / max(BILL_AMT1, 1)`\n- `bill_amt1_nonpos = 1`（當 `BILL_AMT1 <= 0` 時為 1，否則為 0）\n- `delin_cnt = sum(1, for k in {0,2,3,4,5,6} where PAY_k >= 1)`\n- `delin_max = max(PAY_0, PAY_2, PAY_3, PAY_4, PAY_5, PAY_6)`\n\n在類別變數的處理方面，`SEX`、`EDUCATION`、`MARRIAGE` 透過 one-hot 編碼，並存放於 `artifacts/preprocess.pkl`。\n\n為避免資料洩漏，所有已擬合的統計值、編碼器與百分位數皆僅使用訓練資料進行擬合。",
+      "metadata": {
+        "keywords": [
+          "Feature"
+        ],
+        "related_fields": [
+          "AGE",
+          "BILL_AMT6",
+          "PAY_5",
+          "LIMIT_BAL",
+          "PAY_0",
+          "MARRIAGE",
+          "PAY_4",
+          "PAY_0..PAY_6",
+          "PAY_6",
+          "PAY_2"
+        ],
+        "section": "Feature Engineering",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_3",
+      "original_text": "## Modeling\n\n- Main model: `XGBoost` binary classifier (`binary:logistic`)\n- Optional baseline: Logistic Regression\n- Class imbalance: `scale_pos_weight` in config\n- Validation-based probability calibration:\n  - `calibration = none|sigmoid|isotonic`\n- Persisted artifacts:\n  - `artifacts/model.xgb`\n  - `artifacts/feature_list.json`\n  - `artifacts/calibrator.pkl` (if enabled)\n",
+      "refined_text": "以下為經過調整後的完整段落，符合語意完整且易於理解的要求：\n\n## Modeling\n\n本模型使用 `XGBoost` 作為二元分類器，設定為 `binary:logistic`。此外，選擇性地可使用邏輯回歸作為基準模型。為了處理類別不平衡問題，配置中設置了 `scale_pos_weight` 參數。在進行模型校準時，可根據需求選擇不同的方法，包括不進行校準（`none`）、Sigmoid 校準（`sigmoid`）或 isotonic 校準（`isotonic`）。模型的相關產出物將被持久化，包括模型檔案 `artifacts/model.xgb`、特徵清單 `artifacts/feature_list.json`，以及校準器（若啟用）`artifacts/calibrator.pkl`。",
+      "metadata": {
+        "keywords": [
+          "model"
+        ],
+        "related_fields": [
+          "none",
+          "XGBoost",
+          "scale_pos_weight",
+          "isotonic",
+          "sigmoid"
+        ],
+        "section": "Modeling",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_4",
+      "original_text": "## Evaluation\n\n- On `valid` and internal `test`:\n  - ROC-AUC, PR-AUC, KS\n  - F1, Precision, Recall\n  - Confusion Matrix\n  - Brier Score\n- Output:\n  - `artifacts/metrics.json`\n  - `reports/figures/roc_or_pr.png`\n  - `reports/figures/calibration_curve.png`\n",
+      "refined_text": "以下為經過調整後的完整段落：\n\n## Evaluation\n\n在模型的驗證階段，我們對 `valid` 和內部的 `test` 資料集進行評估，內容包括 ROC-AUC、PR-AUC、KS 指標，以及 F1、Precision、Recall 等分類性能指標，並生成 Confusion Matrix 和 Brier Score 以評估模型的預測效果。評估結果將輸出至以下檔案：\n- `artifacts/metrics.json`\n- `reports/figures/roc_or_pr.png`\n- `reports/figures/calibration_curve.png`",
+      "metadata": {
+        "keywords": [],
+        "related_fields": [
+          "F1",
+          "PR",
+          "AUC",
+          "ROC",
+          "test",
+          "valid",
+          "KS"
+        ],
+        "section": "Evaluation",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_5",
+      "original_text": "## Decision Layer\n\n- Shared interface by `decision_mode`:\n  - `threshold`: `PD >= pd_threshold -> HighRisk`\n  - `expected_loss`: `EL=PD*LGD*EAD`, `EL >= el_threshold -> HighRisk`\n- Config:\n  - `lgd`\n  - `ead_mode: bill_amt1|limit_bal|limit_bal_times_util`\n  - `pd_threshold`, `el_threshold`\n- Risk bands:\n  - assigned from configured buckets on PD or EL\n",
+      "refined_text": "Decision Layer\n\n- Shared interface by `decision_mode`:\n  - `threshold`: `PD >= pd_threshold -> HighRisk`\n  - `expected_loss`: `EL=PD*LGD*EAD`, `EL >= el_threshold -> HighRisk`\n- Config:\n  - `lgd`\n  - `ead_mode`: `bill_amt1` | `limit_bal` | `limit_bal_times_util`\n  - `pd_threshold`, `el_threshold`\n- Risk bands:\n  - Assigned from configured buckets based on PD or EL values.",
+      "metadata": {
+        "keywords": [
+          "LGD",
+          "PD",
+          "Risk",
+          "lgd",
+          "EAD",
+          "EL"
+        ],
+        "related_fields": [
+          "expected_loss",
+          "el_threshold",
+          "LGD",
+          "decision_mode",
+          "limit_bal",
+          "PD",
+          "lgd",
+          "limit_bal_times_util",
+          "EAD",
+          "pd_threshold"
+        ],
+        "section": "Decision Layer",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_6",
+      "original_text": "## SHAP + Reason Codes\n\n- SHAP global importance and local explanations generated by code\n- For each high-risk case, reason JSON:\n  - path: `reports/reasons/{case_id}.json`\n  - fields: `reason_code`, `title`, `evidence`, `percentile`, `shap_value`\n- Principal reasons should align with real scored features to support compliant adverse-action style communication.\n",
+      "refined_text": "以下為經過調整後的完整語意單元：\n\n## SHAP + Reason Codes\n\nSHAP的全域重要性與局部解釋由程式碼生成。對於每個高風險案例，原因資訊以JSON格式存放，路徑為 `reports/reasons/{case_id}.json`，包含的欄位有 `reason_code`、`title`、`evidence`、`percentile` 與 `shap_value`。主要原因應與實際評分特徵一致，以支持合規的負面行為通知方式。",
+      "metadata": {
+        "keywords": [],
+        "related_fields": [
+          "title",
+          "percentile",
+          "shap_value",
+          "SHAP",
+          "evidence",
+          "reason_code"
+        ],
+        "section": "SHAP + Reason Codes",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_7",
+      "original_text": "### Reason JSON schema (example)\n\n```json\n{\n  \"case_id\": \"123\",\n  \"base_value\": 0.21,\n  \"prediction_pd\": 0.74,\n  \"reasons\": [\n    {\n      \"reason_code\": \"RC_DELIN_COUNT\",\n      \"title\": \"delin_cnt at 3.0000 indicates elevated risk contribution.\",\n      \"evidence\": {\n        \"feature\": \"delin_cnt\",\n        \"value\": 3.0,\n        \"pay_trend_pay6_to_pay0\": [0, 0, 1, 2, 2, 2],\n        \"bill_amt_trend_1_to_6\": [20000, 18000, 17000, 16000, 15000, 14000],\n        \"pay_amt_trend_1_to_6\": [1200, 900, 600,...",
+      "refined_text": "這是一個Reason JSON schema的範例，展示了一個案例的風險評估結果。該範例包含以下內容：案例ID為\"123\"，基準值為0.21，預測違約概率（prediction_pd）為0.74。原因（reasons）陣列中列出一個原因，其原因代碼為\"RC_DELIN_COUNT\"，標題為\"delin_cnt at 3.0000 indicates elevated risk contribution.\"，證據（evidence）部分詳細描述了相關特徵及其數據，包括逾期次數（delin_cnt）為3.0，以及相關的支付趨勢和帳單金額趨勢。該原因的百分位數（percentile）為0.91，SHAP值（shap_value）為0.27。",
+      "metadata": {
+        "keywords": [
+          "risk"
+        ],
+        "related_fields": [
+          "JSON",
+          "RC_DELIN_COUNT"
+        ],
+        "section": "Reason JSON schema (example)",
+        "section_level": 3
+      }
+    },
+    {
+      "chunk_id": "chunk_8",
+      "original_text": "## Report Specification\n\n- Generate reports only for `decision=HighRisk`\n- Cap with `max_reports` (top PD/EL)\n- Full high-risk list: `reports/flagged_list.csv`\n- Docx path: `reports/flagged/{case_id}.docx`\n- Each report includes:\n  1. Case summary\n  2. Model output and decision basis\n  3. Principal reasons\n  4. Behavior trends\n  5. Loss view (optional)\n  6. Suggested actions and monitoring\n  7. Limitations\n- Required figures in each report:\n  1. PAY timeline\n  2. BILL vs PAY trend\n  3. Utilizati...",
+      "refined_text": "以下為經過調整後的完整段落，確保內容完整且易於理解：\n\n本報告規範如下：僅對 `decision=HighRisk` 的案例生成報告，並以 `max_reports` 限制最高報告數（依據PD/EL排序）。完整的高風險名單存放於 `reports/flagged_list.csv`。每份報告的檔案路徑為 `reports/flagged/{case_id}.docx`。每份報告應包含以下內容：\n1. 案件摘要\n2. 模型輸出與決策依據\n3. 主要原因\n4. 行為趨勢\n5. 損失觀點（可選）\n6. 建議措施與監控方案\n7. 限制說明\n\n此外，每份報告必須包含以下圖表：\n1. PAY 時間線\n2. BILL 與 PAY 趨勢比較\n3. 利用率趨勢\n4. 付比率趨勢\n5. SHAP 前十名\n6. SHAP 瀑布圖\n7. 同儕群組比較（訓練基準）",
+      "metadata": {
+        "keywords": [],
+        "related_fields": [
+          "BILL",
+          "PAY",
+          "SHAP",
+          "max_reports"
+        ],
+        "section": "Report Specification",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_9",
+      "original_text": "## Agentic / RAG Support\n\n- LLM model setting: `gpt-4.1-nano`\n- Embedding setting: `text-embedding-3-large`\n- Optional knowledge indexing from this markdown into Chroma (`artifacts/chroma`) via `src/kb_agentic.py`.\n# Credit Card Risk Control Spec\n",
+      "refined_text": "以下為經過調整後的完整段落，已補充上下文並調整語序，使其成為完整且可獨立理解的語意單元：\n\n---\n\n## Agentic / RAG Support\n\n本段描述了在 Agentic / RAG 支援方面的設定，包括以下內容：  \n- LLM 模型設定為 `gpt-4.1-nano`  \n- Embedding 設定為 `text-embedding-3-large`  \n- 可選擇將此 markdown 文件中的知識索引（knowledge indexing）導入至 Chroma（存放於 `artifacts/chroma`），透過 `src/kb_agentic.py` 進行操作。\n\n此外，相關的信用卡風險控制規範（Credit Card Risk Control Spec）也在此段落中提及。",
+      "metadata": {
+        "keywords": [
+          "Credit",
+          "Risk"
+        ],
+        "related_fields": [
+          "LLM",
+          "RAG"
+        ],
+        "section": "Agentic / RAG Support",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_10",
+      "original_text": "## A. Data Definition\n\n- Target: `default.payment.next.month` (1=default next month, 0=non-default)\n- Source window: behavior from 2005/04 to 2005/09\n- PAY month mapping:\n  - `PAY_0` -> 2005/09\n  - `PAY_2` -> 2005/08\n  - ...\n  - `PAY_6` -> 2005/04\n\nCompatibility policy:\n\n- If `PAY_*` contains `0` or `-2`, profiling must disclose distributions and document version difference.\n- If undocumented values appear, mark as `undocumented_state` in profiling.\n",
+      "refined_text": "以下為經過調整後的完整語意單元，內容保持原始技術細節不變：\n\n---\n\n在本資料定義中，目標變數為 `default.payment.next.month`，其值為 1 表示下個月違約，0 表示未違約。資料的行為範圍為 2005年4月至2005年9月的資料。關於付款月份的映射關係如下：`PAY_0` 對應 2005年9月，`PAY_2` 對應 2005年8月，依此類推，`PAY_6` 對應 2005年4月。\n\n在相容性政策方面，若 `PAY_*` 欄位中包含 `0` 或 `-2`，則在資料分析或 profiling 時，必須揭露這些值的分佈情況，並記錄版本差異。如遇未記錄的值，則在 profiling 報告中標註為 `undocumented_state`。",
+      "metadata": {
+        "keywords": [
+          "payment",
+          "default"
+        ],
+        "related_fields": [
+          "default.payment.next.month",
+          "PAY_0",
+          "PAY_6",
+          "PAY_2",
+          "PAY_",
+          "undocumented_state"
+        ],
+        "section": "A. Data Definition",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_11",
+      "original_text": "## B. Deterministic Split and Audit\n\n- Split `Credit_Card_train.csv` into `train/valid/test = 80/10/10`\n- Stratify by `default.payment.next.month`\n- Controlled by `random_state` in config\n- Save `artifacts/splits.csv` with `case_id` and `split`\n- Test set is never used for fit/tuning\n",
+      "refined_text": "B. Deterministic Split and Audit\n\n將 `Credit_Card_train.csv` 資料集依照 80/10/10 的比例，進行訓練集、驗證集與測試集的分割，並依據 `default.payment.next.month` 進行層級抽樣（stratify），以確保各資料集中的正負樣本比例一致。此分割過程由配置檔中的 `random_state` 參數控制，以確保結果的可重現性。分割完成後，將結果保存至 `artifacts/splits.csv`，內容包含 `case_id` 與對應的資料集類別（train、valid、test）。值得注意的是，測試集資料從未用於模型的訓練或調整，以確保測試結果的客觀性與可靠性。",
+      "metadata": {
+        "keywords": [
+          "payment",
+          "default"
+        ],
+        "related_fields": [
+          "Credit_Card_train.csv",
+          "random_state",
+          "case_id",
+          "default.payment.next.month"
+        ],
+        "section": "B. Deterministic Split and Audit",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_12",
+      "original_text": "## C. Feature Engineering\n\nBase features:\n\n- `PAY_0 ~ PAY_6`\n- `BILL_AMT1 ~ BILL_AMT6`\n- `PAY_AMT1 ~ PAY_AMT6`\n- `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`\n\nDerived features:\n\n- `util_1 = max(BILL_AMT1, 0) / max(LIMIT_BAL, 1)`\n- `bill_amt1_nonpos = 1(BILL_AMT1 <= 0)`\n- `pay_ratio_1 = PAY_AMT1 / max(BILL_AMT1, 1)`\n- `delin_cnt = sum(1(PAY_k >= 1), k in {0,2,3,4,5,6})`\n- `delin_max = max(PAY_0, PAY_2, PAY_3, PAY_4, PAY_5, PAY_6)`\n\nCategorical processing:\n\n- `SEX`, `EDUCATION`, `MARRIAGE` use one-h...",
+      "refined_text": "以下為經過調整後的完整語意單元，已補充必要的上下文並調整語序，使其成為一個完整且可理解的段落：\n\n在特徵工程部分，基礎特徵包括：`PAY_0 ~ PAY_6`、`BILL_AMT1 ~ BILL_AMT6`、`PAY_AMT1 ~ PAY_AMT6`，以及 `LIMIT_BAL, SEX, EDUCATION, MARRIAGE, AGE`。派生特徵則包括：`util_1 = max(BILL_AMT1, 0) / max(LIMIT_BAL, 1)`、`bill_amt1_nonpos = 1(BILL_AMT1 <= 0)`、`pay_ratio_1 = PAY_AMT1 / max(BILL_AMT1, 1)`、`delin_cnt = sum(1(PAY_k >= 1), k in {0,2,3,4,5,6})`，以及 `delin_max = max(PAY_0, PAY_2, PAY_3, PAY_4, PAY_5, PAY_6)`。在類別變數的處理方面，`SEX`、`EDUCATION`、`MARRIAGE` 使用 one-hot 編碼（`handle_unknown=ignore`），並存儲在 `artifacts/preprocess.pkl` 中。為了控制資料洩漏，任何依賴於擬合的統計量都僅在訓練資料上擬合，並在驗證或測試資料上進行轉換。",
+      "metadata": {
+        "keywords": [],
+        "related_fields": [
+          "AGE",
+          "BILL_AMT6",
+          "PAY_5",
+          "PAY_0",
+          "MARRIAGE",
+          "PAY_4",
+          "PAY_6",
+          "PAY_2",
+          "BILL_AMT1",
+          "EDUCATION"
+        ],
+        "section": "C. Feature Engineering",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_13",
+      "original_text": "## D. Model and Calibration\n\nPrimary model:\n\n- XGBoost binary classifier (`objective=binary:logistic`)\n- Handles class imbalance via `scale_pos_weight`\n- Save to `artifacts/model.xgb`\n- Save transformed feature names to `artifacts/feature_list.json`\n\nOptional baseline:\n\n- Logistic Regression (for benchmarking only)\n\nCalibration:\n\n- Configurable: `none | sigmoid | isotonic`\n- Calibration uses valid split only\n- Metrics include Brier score and calibration curve\n- Save calibrator to `artifacts/cali...",
+      "refined_text": "以下為經過調整後的完整語意單元：\n\n## D. Model and Calibration\n\nThe primary model is an XGBoost binary classifier with `objective=binary:logistic`, which handles class imbalance via the `scale_pos_weight` parameter. The trained model is saved to `artifacts/model.xgb`, and the transformed feature names are stored in `artifacts/feature_list.json`. An optional baseline model, such as Logistic Regression, can be used for benchmarking purposes.\n\nCalibration can be performed using configurable methods: `none`, `sigmoid`, or `isotonic`. Calibration is applied only on the validation split. The calibration process evaluates metrics including the Brier score and calibration curve. If calibration is enabled, the calibrator is saved to `artifacts/calibrator.pkl`.",
+      "metadata": {
+        "keywords": [
+          "Model",
+          "model",
+          "feature"
+        ],
+        "related_fields": [
+          "isotonic",
+          "scale_pos_weight",
+          "sigmoid",
+          "none"
+        ],
+        "section": "D. Model and Calibration",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_14",
+      "original_text": "## E. Decision Layer\n\nUnified interface:\n\n- `decision_mode: threshold | expected_loss`\n\nThreshold mode:\n\n- `decision = 1 if PD >= pd_threshold else 0`\n\nExpected Loss mode:\n\n- `EL = PD * LGD * EAD`\n- Config:\n  - `lgd`\n  - `ead_mode: bill_amt1 | limit_bal | limit_bal_times_util`\n  - `el_threshold`\n- `decision = 1 if EL >= el_threshold else 0`\n\nRisk band:\n\n- Buckets configured in `risk_bands`\n- Supports `PD` or `EL` based banding\n\nPrediction output schema:\n\n- `case_id`\n- `PD`\n- `decision_mode`\n- `d...",
+      "refined_text": "以下為經過調整後的完整段落，確保語意完整且易於理解：\n\n---\n\n## E. Decision Layer\n\n本層提供統一的決策介面，支持以下兩種決策模式：\n\n- `decision_mode: threshold | expected_loss`\n\n在「Threshold」模式下，決策規則為：\n\n- `decision = 1 if PD >= pd_threshold else 0`\n\n在「Expected Loss」模式下，計算預期損失（EL）的方法為：\n\n- `EL = PD * LGD * EAD`\n\n相關配置參數包括：\n\n- `lgd`\n- `ead_mode: bill_amt1 | limit_bal | limit_bal_times_util`\n- `el_threshold`\n\n決策規則為：\n\n- `decision = 1 if EL >= el_threshold else 0`\n\n風險分層（Risk band）方面，系統支持根據 `risk_bands` 配置的區間進行分類，並可基於 `PD` 或 `EL` 進行風險分層。\n\n預測輸出結構包括：\n\n- `case_id`\n- `PD`\n- `decision_mode`\n- `decision`\n- `risk_band`\n- `EAD, LGD, EL`（僅在EL模式下提供）",
+      "metadata": {
+        "keywords": [
+          "LGD",
+          "PD",
+          "Risk",
+          "lgd",
+          "EAD",
+          "EL"
+        ],
+        "related_fields": [
+          "el_threshold",
+          "decision",
+          "LGD",
+          "PD",
+          "decision_mode",
+          "lgd",
+          "case_id",
+          "risk_band",
+          "EAD",
+          "risk_bands"
+        ],
+        "section": "E. Decision Layer",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_15",
+      "original_text": "## F. SHAP and Reason Codes\n\nSHAP outputs:\n\n- Global feature importance (`artifacts/shap_global_importance.csv`)\n- Local explanation for each flagged case\n\nReason code JSON (one file per case):\n\n- Path: `reports/reasons/{case_id}.json`\n- Fields:\n  - `reason_code`\n  - `title`\n  - `evidence`\n  - `percentile`\n  - `shap_value`\n\nCompliance note:\n\n- For adverse actions, reasons must reflect actual model drivers and stay concise.\n",
+      "refined_text": "以下是經過調整後的完整段落，確保語意完整且易於理解：\n\n## F. SHAP and Reason Codes\n\nSHAP的輸出包括：\n\n- 全局特徵重要性（存放於 `artifacts/shap_global_importance.csv`）\n- 對每個標記案例的局部解釋\n\n每個案例的原因碼JSON文件（每個案例一個文件）位於：\n\n- 路徑：`reports/reasons/{case_id}.json`\n- 文件字段包括：\n  - `reason_code`\n  - `title`\n  - `evidence`\n  - `percentile`\n  - `shap_value`\n\n合規說明：\n\n- 對於不良行為的案例，原因必須反映實際模型的驅動因素，並保持簡潔。",
+      "metadata": {
+        "keywords": [],
+        "related_fields": [
+          "title",
+          "percentile",
+          "shap_value",
+          "SHAP",
+          "evidence",
+          "reason_code"
+        ],
+        "section": "F. SHAP and Reason Codes",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_16",
+      "original_text": "## G. Word Report Specification\n\nGenerate reports only for high-risk cases:\n\n- Save all flagged cases to `reports/flagged_list.csv`\n- Generate max `max_reports` docx files (top by PD or EL)\n- Report path: `reports/flagged/{case_id}.docx`\n\nRequired sections:\n\n1. Case summary\n2. Model output and decision basis\n3. Top reason codes with evidence/percentile/SHAP\n4. Behavior trend analysis\n5. Optional loss view (EL)\n6. Recommended treatment and monitoring\n7. Limitations and caveats\n\nRequired 7 figures...",
+      "refined_text": "以下為經過調整後的完整語意單元：\n\n## G. Word Report Specification\n\nGenerate reports only for high-risk cases:\n\n- Save all flagged cases to `reports/flagged_list.csv`.\n- Generate a maximum of `max_reports` docx files, selecting the top cases by PD or EL.\n- Report path: `reports/flagged/{case_id}.docx`.\n\nRequired sections in the report include:\n\n1. Case summary\n2. Model output and decision basis\n3. Top reason codes with evidence, percentile, and SHAP values\n4. Behavior trend analysis\n5. Optional loss view (EL)\n6. Recommended treatment and monitoring\n7. Limitations and caveats\n\nThe report must include seven figures (saved under `reports/figures/`):\n\n1. PAY timeline (`PAY_6` to `PAY_0`)\n2. `BILL_AMT1~6` versus `PAY_AMT1~6`\n3. Utilization trend\n4. Payment ratio trend\n5. SHAP top-10 bar chart\n6. SHAP waterfall-like contribution chart\n7. Peer comparison boxplot",
+      "metadata": {
+        "keywords": [
+          "risk",
+          "PD",
+          "Payment",
+          "Model",
+          "EL"
+        ],
+        "related_fields": [
+          "PD",
+          "SHAP",
+          "PAY_0",
+          "max_reports",
+          "PAY_6",
+          "BILL_AMT1",
+          "PAY",
+          "EL",
+          "PAY_AMT1"
+        ],
+        "section": "G. Word Report Specification",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_17",
+      "original_text": "## H. Final External Test\n\n- Input: `datasets/credit-card/Credit_Card_test.csv`\n- Output: `predictions/test_predictions.csv`\n- Include `reason_code_id` and `summary` columns for report-ready use\n",
+      "refined_text": "H. Final External Test\n\n使用資料集 `datasets/credit-card/Credit_Card_test.csv` 進行最終外部測試，並將預測結果輸出至 `predictions/test_predictions.csv`。在預測結果中，請包含 `reason_code_id` 和 `summary` 兩個欄位，以便用於報告準備。",
+      "metadata": {
+        "keywords": [
+          "credit"
+        ],
+        "related_fields": [
+          "reason_code_id",
+          "summary"
+        ],
+        "section": "H. Final External Test",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_18",
+      "original_text": "## I. Agentic AI and RAG\n",
+      "refined_text": "原始文字已經是完整的標題，表明文章將討論「Agentic AI and RAG」的相關內容。由於僅提供標題，缺乏具體內容，因此無法判斷其是否為完整的語意單元。\n\n建議補充說明，使其成為完整且可理解的段落，例如：\n\n「本文將討論 Agentic AI（具有自主行動能力的人工智慧）與 RAG（Retrieval-Augmented Generation）技術的相關概念、應用與未來發展。」\n\n調整後的完整段落如下：\n\n**我將討論 Agentic AI（具有自主行動能力的人工智慧）與 RAG（Retrieval-Augmented Generation）技術的相關概念、應用與未來發展。**",
+      "metadata": {
+        "keywords": [],
+        "related_fields": [
+          "AI",
+          "RAG"
+        ],
+        "section": "I. Agentic AI and RAG",
+        "section_level": 2
+      }
+    },
+    {
+      "chunk_id": "chunk_19",
+      "original_text": "### I.1 LLM Configuration\n\n- LLM: `gpt-4.1-nano`\n- Embedding model: `text-embedding-3-large`\n- Vector store: Chroma persistent client\n- Modules: `src/kb_agentic.py`, `src/llm_chunking.py`, `src/llm_reporting.py`\n\nRules:\n\n- LLM can assist planning/document drafting.\n- All split/feature/model/evaluation/decision outputs must be programmatically computed.\n",
+      "refined_text": "以下為經過調整後的完整段落：\n\n### I.1 LLM Configuration\n\n本節描述LLM配置，包括模型名稱、嵌入模型、向量存儲方式以及相關模組。  \n- LLM: `gpt-4.1-nano`  \n- Embedding model: `text-embedding-3-large`  \n- Vector store: Chroma persistent client  \n- Modules: `src/kb_agentic.py`, `src/llm_chunking.py`, `src/llm_reporting.py`  \n\n規則如下：  \n- LLM可以協助進行規劃或文件草擬。  \n- 所有分割、特徵、模型、評估與決策的輸出必須透過程式計算得出。",
+      "metadata": {
+        "keywords": [
+          "model",
+          "特徵",
+          "模型"
+        ],
+        "related_fields": [
+          "LLM"
+        ],
+        "section": "I.1 LLM Configuration",
+        "section_level": 3
+      }
+    },
+    {
+      "chunk_id": "chunk_20",
+      "original_text": "### I.2 LLM-Assisted Chunking\n\n**Purpose**: Generate semantically coherent chunks for knowledge base indexing.\n\n**Process**:\n\n1. Analyze document structure (sections, paragraphs, lists)\n2. Identify semantic boundaries\n3. For each candidate chunk:\n   - Use LLM to judge if it's a complete semantic unit\n   - If not, LLM refines/rewrites to ensure completeness\n   - Extract metadata (keywords, related fields, section info)\n4. Generate embeddings from refined chunks\n5. Store in ChromaDB\n\n**Configurati...",
+      "refined_text": "以下為經過調整後的完整段落，確保語意完整且易於理解：\n\n---\n\n### I.2 LLM-Assisted Chunking\n\n**Purpose**: 生成語義連貫的資料塊（chunks），以用於知識庫的索引。\n\n**Process**:\n\n1. 分析文件結構（包括章節、段落、清單等）\n2. 識別語義邊界\n3. 對每個候選資料塊：\n   - 使用大型語言模型（LLM）判斷其是否為完整的語義單元\n   - 若不是，則由LLM進行修正或重寫，以確保其完整性\n   - 提取相關的元資料（如關鍵詞、相關欄位、所在章節資訊）\n4. 從經過修正的資料塊產生向量嵌入（embeddings）\n5. 將資料存入ChromaDB中\n\n**配置（`config.yaml`）**：\n\n```yaml\nagentic:\n  chunking:\n    enabled: true\n    llm_model: gpt-4.1-nano\n    max_chunk_size: 1000  # tokens\n    overlap_tokens: 150\n    refine_prompt: |-\n      [custom prompt template]\n```\n\n**輸出結果**：\n\n- `artifacts/chunk_metadata.json`：包含每個資料塊的原始文本（original_text）、修正後文本（refined_text）以及相關的元資料（metadata）\n- 以及存放在ChromaDB中的向量嵌入資料\n\n**驗證規則**：\n\n- 必須保留所有技術細節（數值、公式、欄位名稱）\n- 僅允許進行上下文補全、語序調整或術語統一\n- 不得新增或刪除任何技術性事實",
+      "metadata": {
+        "keywords": [],
+        "related_fields": [
+          "config.yaml",
+          "LLM"
+        ],
+        "section": "I.2 LLM-Assisted Chunking",
+        "section_level": 3
+      }
+    },
+    {
+      "chunk_id": "chunk_21",
+      "original_text": "### I.3 LLM-Generated Report Text\n\n**Purpose**: Generate narrative text for Word report sections using LLM.\n\n**Process**:\n\n1. Prepare structured input JSON (case data, reason codes, figures, model info)\n2. For each section (1-7), call LLM with section-specific prompt\n3. Validate output:\n   - Check numeric values match input\n   - Verify reason codes are all present\n   - Ensure no fictional content\n4. If validation fails, fallback to template\n5. Convert Markdown to docx format\n6. Insert figures (p...",
+      "refined_text": "這段文字已經完整描述了LLM生成報告文本的流程、配置、輸入資料結構、提示設計、輸出結果以及驗證規則，內容連貫且具有完整的語意單元。沒有明顯的語意不完整或需要補充的部分。\n\n因此，以下為原始文字（保持原文不做修改）：\n\n### I.3 LLM-Generated Report Text\n\n**Purpose**: Generate narrative text for Word report sections using LLM.\n\n**Process**:\n\n1. Prepare structured input JSON (case data, reason codes, figures, model info)\n2. For each section (1-7), call LLM with section-specific prompt\n3. Validate output:\n   - Check numeric values match input\n   - Verify reason codes are all present\n   - Ensure no fictional content\n4. If validation fails, fallback to template\n5. Convert Markdown to docx format\n6. Insert figures (programmatically controlled)\n\n**Configuration** (`config.yaml`):\n\n```yaml\nagentic:\n  reporting:\n    enabled: true\n    llm_model: gpt-4.1-nano\n    temperature: 0.3\n    max_tokens_per_section: 500\n    fallback_to_template: true\n    prompt_template_path: null\n```\n\n**Input JSON Schema** (per case):\n\n```json\n{\n  \"case_id\": \"12345\",\n  \"pd\": 0.4523,\n  \"el\": 28500.5,\n  \"ead\": 50000,\n  \"lgd\": 0.9,\n  \"decision_mode\": \"expected_loss\",\n  \"risk_band\": \"D\",\n  \"reasons\": [\n    {\n      \"reason_code\": \"RC_UTIL_HIGH\",\n      \"title\": \"...\",\n      \"evidence\": {...},\n      \"percentile\": 0.98,\n      \"shap_value\": 0.1234\n    }\n  ],\n  \"figures\": [...],\n  \"model_info\": {...}\n}\n```\n\n**Section Prompts**:\n\n- Each section has a specific prompt template\n- Prompts enforce: numeric accuracy, reason code correspondence, no fictional content, compliance (ECOA/Reg B)\n\n**Output**:\n\n- `reports/flagged/{case_id}.docx`: Final Word document\n- `reports/reasons/{case_id}_llm_text.json`: Raw LLM outputs for audit\n\n**Validation Rules**:\n\n- All numeric values must match input exactly\n- All reason codes must be present in generated text\n- No fictional reasons or evidence\n- Compliance with ECOA/Reg B (accurate, principal reasons only)",
+      "metadata": {
+        "keywords": [
+          "model",
+          "pd",
+          "lgd",
+          "el",
+          "ead"
+        ],
+        "related_fields": [
+          "RC_UTIL_HIGH",
+          "ECOA",
+          "config.yaml",
+          "JSON",
+          "LLM"
+        ],
+        "section": "I.3 LLM-Generated Report Text",
+        "section_level": 3
+      }
+    }
+  ]
+}
